@@ -816,6 +816,8 @@ class GarminClient:
             feedbackShort/feedbackLong, component scores and percentages
             (sleepScore, recoveryTime, acuteLoad, hrvWeeklyAverage,
             stressHistoryFactorPercent, sleepHistoryFactorPercent).
+            NOTE: recoveryTime is in MINUTES, not hours — divide by 60
+            (e.g. 1217 -> ~20h, matches the watch's hours display).
             Filter for inputContext == "AFTER_WAKEUP_RESET" for morning readiness.
         """
         return self._get(

@@ -356,7 +356,7 @@ Returns an array (multiple contexts, e.g. AFTER_WAKEUP_RESET, CURRENT). Each ent
 | `feedbackShort` / `feedbackLong` | string | Garmin text |
 | `sleepScore` | int | Sleep score component |
 | `sleepScoreFactorPercent` | int | Sleep contribution % |
-| `recoveryTime` | float | Recovery time (hours) |
+| `recoveryTime` | int | Recovery time in **MINUTES** (divide by 60 for hours; e.g. 1217 = ~20h, 4320 = 72h). Matches the watch's hours display once converted. |
 | `recoveryTimeFactorPercent` | int | Recovery time contribution % |
 | `acuteLoad` | int | Acute training load |
 | `acwrFactorPercent` | int | ACWR contribution % |
