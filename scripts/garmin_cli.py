@@ -19,6 +19,10 @@ Recommended: run `python garmin_auth.py` to log in with your Garmin email
 and password. Tokens are saved to ~/.garmin_tokens/ and the CLI uses them
 automatically. OAuth1 token lasts ~1 year; OAuth2 refreshes automatically.
 
+Alternative: set a Garmin personal API key. The CLI exchanges it for an access
+token on each run; no login or token files are needed:
+  export GARMIN_API_KEY='your_api_key'
+
 Alternative: provide Cookie + CSRF token manually (from browser dev tools):
   export GARMIN_COOKIE='your_cookie_value'
   export GARMIN_CSRF_TOKEN='your_csrf_token_value'
@@ -26,7 +30,9 @@ Alternative: provide Cookie + CSRF token manually (from browser dev tools):
 Or via CLI flags (overrides everything):
   python garmin_cli.py --cookie '...' --csrf-token '...' <command>
 
-Auth priority: CLI flags > env vars > ~/.garmin_tokens/ (OAuth).
+Auth priority: --cookie flag > GARMIN_API_KEY > GARMIN_COOKIE > ~/.garmin_tokens/
+(OAuth). If GARMIN_API_KEY is set but the exchange fails, the CLI exits with an
+error instead of falling back to another method.
 
 ================================================================================
 SUBCOMMANDS
@@ -238,14 +244,38 @@ import requests
 
 BASE_URL_COOKIE = "https://connect.garmin.com/gc-api"
 BASE_URL_OAUTH = "https://connectapi.garmin.com"
+# API key tokens are only accepted on this host; connectapi.garmin.com returns HTTP 400.
+BASE_URL_API_KEY = "https://personal.connectapi.garmin.com"
+API_KEY_TOKEN_URL = (
+    f"{BASE_URL_API_KEY}/personalapitoken-service/personal-api/personal-api-key/token"
+)
+
+
+def exchange_api_key(api_key: str) -> str:
+    """Exchange a Garmin personal API key for an access token.
+
+    The endpoint returns the access token directly as plain text.
+    """
+    resp = requests.post(
+        API_KEY_TOKEN_URL,
+        headers={"Authorization": f"ApiKey {api_key}"},
+        timeout=30,
+    )
+    resp.raise_for_status()
+    token = resp.text.strip()
+    if not token:
+        raise ValueError("empty response from the token endpoint")
+    return token
 
 
 class GarminClient:
     """HTTP client for Garmin Connect APIs.
 
-    Supports two auth modes:
+    Supports three auth modes:
       - Cookie-based: uses Cookie + CSRF token headers against connect.garmin.com
       - OAuth-based: uses Bearer token against connectapi.garmin.com (recommended)
+      - Access token: uses a ready-made Bearer token (from exchange_api_key)
+        against personal.connectapi.garmin.com, with no refresh
     """
 
     def __init__(
@@ -254,6 +284,7 @@ class GarminClient:
         csrf_token: str | None = None,
         oauth1_token: dict | None = None,
         oauth2_token: dict | None = None,
+        access_token: str | None = None,
     ):
         self.session = requests.Session()
         self.oauth1_token = oauth1_token
@@ -273,11 +304,13 @@ class GarminClient:
                 "Sec-Fetch-Dest": "empty",
             })
         else:
-            # OAuth-based auth (mobile app flow)
-            self.base_url = BASE_URL_OAUTH
-            self._ensure_oauth2()
+            # Bearer token auth (API key token, or OAuth mobile app flow)
+            self.base_url = BASE_URL_API_KEY if access_token else BASE_URL_OAUTH
+            if not access_token:
+                self._ensure_oauth2()
+                access_token = self.oauth2_token["access_token"]
             self.session.headers.update({
-                "Authorization": f"Bearer {self.oauth2_token['access_token']}",
+                "Authorization": f"Bearer {access_token}",
                 "User-Agent": "com.garmin.android.apps.connectmobile",
             })
 
@@ -301,7 +334,10 @@ class GarminClient:
         resp = self.session.get(url, params=params)
         resp.raise_for_status()
         if not resp.text.strip():
-            print("Error: Empty response body. Session may have expired — re-run: python garmin_auth.py", file=sys.stderr)
+            if self.base_url == BASE_URL_API_KEY:
+                print("Error: Empty response body. No data for this request.", file=sys.stderr)
+            else:
+                print("Error: Empty response body. Session may have expired — re-run: python garmin_auth.py", file=sys.stderr)
             sys.exit(1)
         try:
             return resp.json()
@@ -1117,11 +1153,27 @@ def main() -> None:
         # Print help for the command group
         parser.parse_args([args.command, "--help"])
 
-    # Resolve auth: CLI flags > env vars > OAuth tokens
+    # Resolve auth: --cookie flag > GARMIN_API_KEY > GARMIN_COOKIE > OAuth tokens
+    api_key = os.environ.get("GARMIN_API_KEY", "").strip()
     cookie = args.cookie or os.environ.get("GARMIN_COOKIE")
     csrf_token = args.csrf_token or os.environ.get("GARMIN_CSRF_TOKEN")
 
-    if cookie:
+    if api_key and not args.cookie:
+        try:
+            access_token = exchange_api_key(api_key)
+        except requests.HTTPError as e:
+            print(
+                f"Error: GARMIN_API_KEY token exchange failed: HTTP {e.response.status_code} — "
+                f"{e.response.text[:500]}\n"
+                "Check the key, or unset GARMIN_API_KEY to use another auth method.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        except (requests.RequestException, ValueError) as e:
+            print(f"Error: GARMIN_API_KEY token exchange failed: {e}", file=sys.stderr)
+            sys.exit(1)
+        client = GarminClient(access_token=access_token)
+    elif cookie:
         client = GarminClient(cookie=cookie, csrf_token=csrf_token)
     else:
         # Try OAuth tokens from ~/.garmin_tokens/
@@ -1134,8 +1186,9 @@ def main() -> None:
             print(
                 "Error: No credentials found. Either:\n"
                 "  1. Run: python garmin_auth.py  (log in with email/password)\n"
-                "  2. Set GARMIN_COOKIE + GARMIN_CSRF_TOKEN env vars\n"
-                "  3. Use --cookie + --csrf-token flags",
+                "  2. Set the GARMIN_API_KEY env var (personal API key)\n"
+                "  3. Set GARMIN_COOKIE + GARMIN_CSRF_TOKEN env vars\n"
+                "  4. Use --cookie + --csrf-token flags",
                 file=sys.stderr,
             )
             sys.exit(1)
@@ -1144,6 +1197,12 @@ def main() -> None:
         result = args.func(client, args)
     except requests.HTTPError as e:
         print(f"Error: HTTP {e.response.status_code} — {e.response.text[:500]}", file=sys.stderr)
+        if e.response.status_code == 404 and client.base_url == BASE_URL_API_KEY:
+            print(
+                "Note: this data may not be available with GARMIN_API_KEY. "
+                "Unset it to use OAuth login instead.",
+                file=sys.stderr,
+            )
         sys.exit(1)
 
     # Binary download commands return a file path string, not JSON

@@ -38,15 +38,24 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/garmin_cli.py <command>
 
 ## Authentication
 
-Auth priority: CLI flags > env vars > `~/.garmin_tokens/` (OAuth).
+Auth priority: `--cookie` flag > `GARMIN_API_KEY` > `GARMIN_COOKIE` > `~/.garmin_tokens/` (OAuth).
 
-**Preferred method — OAuth login:**
+**API key (used automatically when `GARMIN_API_KEY` is set):** the CLI exchanges the key for an access token on each run, so no login or token files are needed. If the exchange fails, the CLI exits with an error and does not fall back: tell the user to check the key or unset the variable. Never print the key or the access token.
+
+API key access is read-only and covers only part of the data (tested 2026-12-29):
+- **Works:** `activities search`, `activities detail`, `wellness daily-summary`, `heart-rate`, `stress-daily`, `weight`
+- **Accepted, but not confirmed with real data:** `wellness hrv`, `activities download`
+- **Returns 404:** `sleep` (both), `wellness training-readiness`, `training-status`, `stress-weekly`, `calendar month`, `activities gear`, `gear list`, `metrics` (both)
+
+If the user needs data that returns 404, tell them it isn't available with the API key and that OAuth login is required. Do not retry.
+
+**Without an API key — OAuth login (preferred):**
 1. Run `python ${CLAUDE_SKILL_DIR}/scripts/garmin_auth.py` — prompts for Garmin email + password
 2. Tokens are saved to `~/.garmin_tokens/` (OAuth1 lasts ~1 year, OAuth2 auto-refreshes)
 3. The CLI reads tokens automatically — no flags or env vars needed
 4. Re-run `garmin_auth.py` if the OAuth1 token eventually expires (~1 year)
 
-When the user gets auth errors, tell them to re-run `python ${CLAUDE_SKILL_DIR}/scripts/garmin_auth.py`.
+When the user gets auth errors with OAuth login, tell them to re-run `python ${CLAUDE_SKILL_DIR}/scripts/garmin_auth.py`.
 
 **Fallback method — manual cookie auth:**
 Provide credentials via env vars (`GARMIN_COOKIE`, `GARMIN_CSRF_TOKEN`) or CLI flags (`--cookie`, `--csrf-token`). Ask the user to paste the curl command from browser dev tools, then parse the cookie and token from it.

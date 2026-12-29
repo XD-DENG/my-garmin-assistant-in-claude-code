@@ -40,6 +40,12 @@ python garmin_auth.py
 
 This prompts for your Garmin email and password. Tokens are saved to `~/.garmin_tokens/`. The OAuth1 token lasts ~1 year; OAuth2 tokens refresh automatically.
 
+Alternatively, if you have a Garmin personal API key, skip the login and set it as an environment variable. It takes priority over saved tokens, but only gives access to part of the data (for example, no sleep or training readiness):
+
+```bash
+export GARMIN_API_KEY='your-api-key'
+```
+
 If you prefer manual cookie auth, see the [CLI reference](references/cli-reference.md#cookie-shell-escaping-cookie-auth-only).
 
 ## Usage

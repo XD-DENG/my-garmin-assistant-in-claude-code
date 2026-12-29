@@ -19,6 +19,15 @@ python ${CLAUDE_SKILL_DIR}/scripts/garmin_cli.py <command>
 | `--csrf-token TEXT` | CSRF token value (overrides `GARMIN_CSRF_TOKEN` env var) |
 | `--output FILE` | Write JSON output to a file instead of stdout |
 
+## Auth environment variables
+
+| Variable | Description |
+|----------|-------------|
+| `GARMIN_API_KEY` | Garmin personal API key, exchanged for an access token on each run. Takes priority over `GARMIN_COOKIE` and saved OAuth tokens; only the `--cookie` flag overrides it. |
+| `GARMIN_COOKIE` / `GARMIN_CSRF_TOKEN` | Browser cookie auth |
+
+With none of these set, the CLI uses the OAuth tokens in `~/.garmin_tokens/`.
+
 ## Subcommands
 
 ### activities search
