@@ -1,6 +1,6 @@
 ---
 name: my-garmin-assistant
-description: Access Garmin Connect data for activities, wellness, sleep, training analysis, and fitness metrics. Use when the user asks about workouts, heart rate, HRV, stress, weight, training readiness, running analysis, or any Garmin data.
+description: Access Garmin Connect data for activities, wellness, sleep, training analysis, and fitness metrics. Use when the user asks about workouts, heart rate, HRV, stress, weight, training readiness, running analysis, or any Garmin data, or wants to monitor a connection's new activities.
 argument-hint: "[query or command]"
 allowed-tools: Bash, Read, Grep, Glob, Agent
 ---
@@ -38,18 +38,20 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/garmin_cli.py <command>
 
 ## Authentication
 
-Auth priority: `--cookie` flag > `GARMIN_API_KEY` > `GARMIN_COOKIE` > `~/.garmin_tokens/` (OAuth).
+Auth priority: `--cookie` flag > `GARMIN_OAUTH1_B64` > `GARMIN_API_KEY` > `GARMIN_COOKIE` > `~/.garmin_tokens/` (OAuth).
 
 **API key (used automatically when `GARMIN_API_KEY` is set):** the CLI exchanges the key for an access token on each run, so no login or token files are needed. If the exchange fails, the CLI exits with an error and does not fall back: tell the user to check the key or unset the variable. Never print the key or the access token.
 
 API key access is read-only and covers only part of the data (tested 2026-12-29):
 - **Works:** `activities search`, `activities detail`, `wellness daily-summary`, `heart-rate`, `stress-daily`, `weight`
 - **Accepted, but not confirmed with real data:** `wellness hrv`, `activities download`
-- **Returns 404:** `sleep` (both), `wellness training-readiness`, `training-status`, `stress-weekly`, `calendar month`, `activities gear`, `gear list`, `metrics` (both)
+- **Returns 404:** `sleep` (both; the API has sleep data at other paths that the CLI does not use yet), `wellness training-readiness`, `training-status`, `stress-weekly`, `calendar month`, `activities gear`, `gear list`, `metrics` (both), `activities samples`, `feed list`
 
-If the user needs data that returns 404, tell them it isn't available with the API key and that OAuth login is required. Do not retry.
+If the user needs data that returns 404, tell them the CLI can't get it with the API key and that OAuth login is required. Do not retry.
 
-**Without an API key — OAuth login (preferred):**
+**OAuth1 token from the environment (`GARMIN_OAUTH1_B64`, for cloud/headless runs):** base64 of `oauth1_token.json`. The CLI creates a new access token on each run and does not save tokens to disk. It has the same access as OAuth login. If it fails, the CLI exits without falling back: tell the user to log in again with `garmin_auth.py` and update the variable. Never print its value.
+
+**With neither variable set — OAuth login (preferred for local use):**
 1. Run `python ${CLAUDE_SKILL_DIR}/scripts/garmin_auth.py` — prompts for Garmin email + password
 2. Tokens are saved to `~/.garmin_tokens/` (OAuth1 lasts ~1 year, OAuth2 auto-refreshes)
 3. The CLI reads tokens automatically — no flags or env vars needed
@@ -100,10 +102,28 @@ python ${CLAUDE_SKILL_DIR}/scripts/garmin_cli.py wellness stress-daily --start-d
 python ${CLAUDE_SKILL_DIR}/scripts/garmin_cli.py sleep stats --start-date 2026-02-21 --end-date 2026-02-27
 python ${CLAUDE_SKILL_DIR}/scripts/garmin_cli.py sleep detail --date 2026-03-09
 
+# News feed — latest activities from the user and their connections
+python ${CLAUDE_SKILL_DIR}/scripts/garmin_cli.py feed list
+
+# Time-series data for an activity (HR, speed, power, elevation, ...)
+python ${CLAUDE_SKILL_DIR}/scripts/garmin_cli.py --output /tmp/samples.json activities samples --activity-id <ID>
+
 # Gear
 python ${CLAUDE_SKILL_DIR}/scripts/garmin_cli.py gear list --gear-type SHOES
 python ${CLAUDE_SKILL_DIR}/scripts/garmin_cli.py activities gear --activity-id <ID>
 ```
+
+## Monitoring a connection's activities
+
+Log in as an account that is connected to the person (OAuth, not an API key), then:
+
+1. Run `feed list --owner-id <ID> --uploaded-within <minutes>`. To find the ID, run `feed list` and read `ownerId`. For scheduled runs, use a window slightly longer than the interval (e.g. 75 minutes for hourly runs).
+2. `[]` means nothing new: stop. An error does not mean nothing new: report it.
+3. For each `activityId`, run `activities detail` and `activities samples`, then analyze. Don't use `activities download`: it returns 403 for other people's activities.
+
+`samples` output is large, so save it with `--output` and process it with a script. Samples are in `activityDetailMetrics`; look up each value's position in its `metrics` array with `metricDescriptors[].metricsIndex`.
+
+Don't put GPS locations in messages. Don't save other people's data to memory unless the user asks; this overrides the automatic memory rules below.
 
 ## Key gotchas
 

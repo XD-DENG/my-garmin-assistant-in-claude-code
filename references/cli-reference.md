@@ -23,10 +23,11 @@ python ${CLAUDE_SKILL_DIR}/scripts/garmin_cli.py <command>
 
 | Variable | Description |
 |----------|-------------|
-| `GARMIN_API_KEY` | Garmin personal API key, exchanged for an access token on each run. Takes priority over `GARMIN_COOKIE` and saved OAuth tokens; only the `--cookie` flag overrides it. |
+| `GARMIN_OAUTH1_B64` | Base64 of `oauth1_token.json`, for cloud/headless runs. Exchanged for an access token on each run; tokens are not saved to disk. |
+| `GARMIN_API_KEY` | Garmin personal API key, exchanged for an access token on each run. |
 | `GARMIN_COOKIE` / `GARMIN_CSRF_TOKEN` | Browser cookie auth |
 
-With none of these set, the CLI uses the OAuth tokens in `~/.garmin_tokens/`.
+Priority: `--cookie` flag > `GARMIN_OAUTH1_B64` > `GARMIN_API_KEY` > `GARMIN_COOKIE`. With none of these set, the CLI uses the OAuth tokens in `~/.garmin_tokens/`.
 
 ## Subcommands
 
@@ -76,6 +77,16 @@ Get gear linked to an activity (API 10: gear-service).
 
 Returns an empty array if no gear is linked.
 
+### activities samples
+
+Time-series data for one activity: HR, speed, power, cadence, elevation, running dynamics, GPS. Unlike the FIT download, it also works for activities shared by other users. Needs OAuth or cookie auth.
+
+| Flag | Description |
+|------|-------------|
+| `--activity-id INT` | Garmin activity ID (**required**) |
+
+Samples are in `activityDetailMetrics`; each `metrics` array is indexed by `metricDescriptors[].metricsIndex`. Longer activities are thinned to about 2000 samples.
+
 ### gear list
 
 List all user gear (gear-service).
@@ -88,6 +99,17 @@ List all user gear (gear-service).
 | `--limit INT` | Max results (default: 50) |
 
 Returns gear objects with brand, usage stats (distance, duration, days used), retirement threshold (`maxUsageDistanceMeters`), and retire date (for retired gear).
+
+### feed list
+
+List the latest 50 activities from the user and their connections. Needs OAuth or cookie auth.
+
+| Flag | Description |
+|------|-------------|
+| `--owner-id INT` | Only activities from this user ID (`ownerId` in the results) |
+| `--uploaded-within MINUTES` | Only activities uploaded in the last N minutes (upload time, not start time) |
+
+Returns a list, or `[]` if nothing matches.
 
 ### metrics hill-score
 

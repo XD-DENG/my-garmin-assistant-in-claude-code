@@ -2,3 +2,4 @@ requests
 brotli
 requests-oauthlib
 fitdecode
+tzdata

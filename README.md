@@ -46,6 +46,12 @@ Alternatively, if you have a Garmin personal API key, skip the login and set it 
 export GARMIN_API_KEY='your-api-key'
 ```
 
+For cloud or headless use, log in once locally and provide the OAuth1 token as an environment variable instead of files. Treat it like a password:
+
+```bash
+export GARMIN_OAUTH1_B64="$(base64 < ~/.garmin_tokens/oauth1_token.json | tr -d '\n')"
+```
+
 If you prefer manual cookie auth, see the [CLI reference](references/cli-reference.md#cookie-shell-escaping-cookie-auth-only).
 
 ## Usage
@@ -76,7 +82,8 @@ Show me my last 5 activities
 
 ## Available data
 
-- **Activities**: search, detail, FIT file download, linked gear
+- **Activities**: search, detail, time-series data, FIT file download, linked gear
+- **News feed**: activities from you and your connections
 - **Wellness**: daily summary, heart rate, HRV, stress (daily/weekly), weight, training readiness, training status
 - **Sleep**: daily summaries, single-night detail with time-series
 - **Metrics**: hill score, endurance score

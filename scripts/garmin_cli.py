@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.9"
-# dependencies = ["requests", "brotli", "requests-oauthlib"]
+# dependencies = ["requests", "brotli", "requests-oauthlib", "tzdata"]
 # ///
 """
 Garmin Connect CLI — A command-line tool for accessing Garmin Connect APIs.
@@ -19,6 +19,10 @@ Recommended: run `python garmin_auth.py` to log in with your Garmin email
 and password. Tokens are saved to ~/.garmin_tokens/ and the CLI uses them
 automatically. OAuth1 token lasts ~1 year; OAuth2 refreshes automatically.
 
+Alternative (for cloud/headless use): provide the long-lived OAuth1 token as
+base64. A new access token is created on each run and tokens are not saved to disk:
+  export GARMIN_OAUTH1_B64="$(base64 < ~/.garmin_tokens/oauth1_token.json | tr -d '\\n')"
+
 Alternative: set a Garmin personal API key. The CLI exchanges it for an access
 token on each run; no login or token files are needed:
   export GARMIN_API_KEY='your_api_key'
@@ -30,9 +34,9 @@ Alternative: provide Cookie + CSRF token manually (from browser dev tools):
 Or via CLI flags (overrides everything):
   python garmin_cli.py --cookie '...' --csrf-token '...' <command>
 
-Auth priority: --cookie flag > GARMIN_API_KEY > GARMIN_COOKIE > ~/.garmin_tokens/
-(OAuth). If GARMIN_API_KEY is set but the exchange fails, the CLI exits with an
-error instead of falling back to another method.
+Auth priority: --cookie flag > GARMIN_OAUTH1_B64 > GARMIN_API_KEY > GARMIN_COOKIE
+> ~/.garmin_tokens/ (OAuth). If GARMIN_OAUTH1_B64 or GARMIN_API_KEY is set but
+fails, the CLI exits with an error instead of falling back to another method.
 
 ================================================================================
 SUBCOMMANDS
@@ -60,11 +64,18 @@ activities download — Download original FIT file for an activity (API 9: downl
 activities gear     — Get gear linked to an activity (API 10: gear-service)
   --activity-id INT    Garmin activity ID (required)
 
+activities samples  — Time-series data (HR, speed, power, cadence, elevation, GPS, ...)
+  --activity-id INT    Garmin activity ID (required)
+
 gear list          — List all user gear (gear-service)
   --status TEXT        Filter: ACTIVE (default), RETIRED, or ALL
   --gear-type TEXT     Filter by gear type (e.g. "SHOES")
   --start INT          Pagination offset (default: 0)
   --limit INT          Max results (default: 50)
+
+feed list          — List the latest 50 activities from you and your connections
+  --owner-id INT       Only activities from this user ID
+  --uploaded-within INT  Only activities uploaded in the last N minutes
 
 metrics hill-score  — Get daily hill score stats (API 3: metrics-service)
   --start-date DATE   Start date, YYYY-MM-DD (required)
@@ -232,12 +243,15 @@ Python 3.9+ required.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -268,6 +282,17 @@ def exchange_api_key(api_key: str) -> str:
     return token
 
 
+def decode_oauth1_token(value: str) -> dict:
+    """Decode GARMIN_OAUTH1_B64 (base64 of oauth1_token.json)."""
+    try:
+        token = json.loads(base64.b64decode(value))
+    except ValueError:
+        raise ValueError("not valid base64-encoded JSON") from None
+    if not isinstance(token, dict) or not {"oauth_token", "oauth_token_secret"} <= token.keys():
+        raise ValueError("missing oauth_token or oauth_token_secret")
+    return token
+
+
 class GarminClient:
     """HTTP client for Garmin Connect APIs.
 
@@ -285,8 +310,10 @@ class GarminClient:
         oauth1_token: dict | None = None,
         oauth2_token: dict | None = None,
         access_token: str | None = None,
+        save_refreshed_tokens: bool = True,
     ):
         self.session = requests.Session()
+        self.save_refreshed_tokens = save_refreshed_tokens
         self.oauth1_token = oauth1_token
         self.oauth2_token = oauth2_token
 
@@ -324,7 +351,8 @@ class GarminClient:
             # Import here to avoid requiring requests-oauthlib for cookie auth
             from garmin_auth import exchange_oauth2, save_tokens
             self.oauth2_token = exchange_oauth2(self.oauth1_token)
-            save_tokens(self.oauth1_token, self.oauth2_token)
+            if self.save_refreshed_tokens:
+                save_tokens(self.oauth1_token, self.oauth2_token)
             self.session.headers["Authorization"] = f"Bearer {self.oauth2_token['access_token']}"
 
     def _get(self, url: str, params: dict[str, Any] | None = None) -> Any:
@@ -355,6 +383,49 @@ class GarminClient:
             print("Error: Empty response body. Session may have expired — re-run: python garmin_auth.py", file=sys.stderr)
             sys.exit(1)
         return resp.content
+
+    def get_activity_samples(self, activity_id: int) -> dict:
+        """Get time-series data (HR, speed, power, elevation, GPS, ...).
+
+        Endpoint: GET {BASE}/activity-service/activity/{id}/details
+
+        Unlike the FIT download, this also works for activities shared by
+        other users. Longer activities are thinned to about 2000 samples.
+        """
+        return self._get(
+            f"{self.base_url}/activity-service/activity/{activity_id}/details",
+            params={"maxChartSize": 2000, "maxPolylineSize": 0},
+        )
+
+    def get_news_feed(self, owner_id: int | None = None, uploaded_within: int | None = None) -> list[dict]:
+        """Get the latest 50 activities of the user and their connections.
+
+        Endpoint: GET {BASE}/web-gateway/newsfeed/v3
+
+        Args:
+            owner_id: Only activities from this user ID.
+            uploaded_within: Only activities uploaded in the last N minutes.
+                Uses upload time, so a long activity synced just now is included.
+        """
+        data = self._get(
+            f"{self.base_url}/web-gateway/newsfeed/v3",
+            params={"limit": 50, "ownerType": "ALL"},
+        )
+        # On failure the API can return HTTP 207 without this field
+        if "activityList" not in data:
+            print("Error: Incomplete news feed response.", file=sys.stderr)
+            sys.exit(1)
+        items = data["activityList"]
+        if owner_id is not None:
+            items = [i for i in items if i["ownerId"] == owner_id]
+        if uploaded_within is not None:
+            # createDate is in US Central time, without an offset
+            cutoff = datetime.now(ZoneInfo("America/Chicago")) - timedelta(minutes=uploaded_within)
+            items = [
+                i for i in items
+                if datetime.fromisoformat(i["createDate"]).replace(tzinfo=cutoff.tzinfo) >= cutoff
+            ]
+        return items
 
     # ── API 1: Activity List Search ──────────────────────────────────────
 
@@ -934,6 +1005,12 @@ def _setup_activities_gear(subparser: argparse._SubParsersAction) -> None:
     ))
 
 
+def _setup_activities_samples(subparser: argparse._SubParsersAction) -> None:
+    p = subparser.add_parser("samples", help="Get time-series data (HR, speed, power, elevation, GPS, ...)")
+    p.add_argument("--activity-id", type=int, required=True, help="Garmin activity ID")
+    p.set_defaults(func=lambda client, args: client.get_activity_samples(args.activity_id))
+
+
 def _setup_gear_list(subparser: argparse._SubParsersAction) -> None:
     p = subparser.add_parser("list", help="List all user gear (gear-service)")
     p.add_argument("--status", default="ACTIVE", choices=["ACTIVE", "RETIRED", "ALL"],
@@ -946,6 +1023,16 @@ def _setup_gear_list(subparser: argparse._SubParsersAction) -> None:
         gear_type=args.gear_type,
         start=args.start,
         limit=args.limit,
+    ))
+
+
+def _setup_feed_list(subparser: argparse._SubParsersAction) -> None:
+    p = subparser.add_parser("list", help="List the latest 50 activities from you and your connections")
+    p.add_argument("--owner-id", type=int, help="Only activities from this user ID")
+    p.add_argument("--uploaded-within", type=int, metavar="MINUTES", help="Only activities uploaded in the last N minutes")
+    p.set_defaults(func=lambda client, args: client.get_news_feed(
+        owner_id=args.owner_id,
+        uploaded_within=args.uploaded_within,
     ))
 
 
@@ -1102,11 +1189,17 @@ def build_parser() -> argparse.ArgumentParser:
     _setup_activities_detail(activities_sub)
     _setup_activities_download(activities_sub)
     _setup_activities_gear(activities_sub)
+    _setup_activities_samples(activities_sub)
 
     # gear
     gear_parser = subparsers.add_parser("gear", help="Gear APIs (list all gear)")
     gear_sub = gear_parser.add_subparsers(dest="subcommand", help="Gear subcommand")
     _setup_gear_list(gear_sub)
+
+    # feed
+    feed_parser = subparsers.add_parser("feed", help="News feed (your and your connections' activities)")
+    feed_sub = feed_parser.add_subparsers(dest="subcommand")
+    _setup_feed_list(feed_sub)
 
     # metrics
     metrics_parser = subparsers.add_parser("metrics", help="Metrics APIs (hill score, endurance score)")
@@ -1153,12 +1246,28 @@ def main() -> None:
         # Print help for the command group
         parser.parse_args([args.command, "--help"])
 
-    # Resolve auth: --cookie flag > GARMIN_API_KEY > GARMIN_COOKIE > OAuth tokens
+    # Resolve auth: --cookie flag > GARMIN_OAUTH1_B64 > GARMIN_API_KEY
+    # > GARMIN_COOKIE > saved OAuth tokens
+    oauth1_b64 = os.environ.get("GARMIN_OAUTH1_B64", "").strip()
     api_key = os.environ.get("GARMIN_API_KEY", "").strip()
     cookie = args.cookie or os.environ.get("GARMIN_COOKIE")
     csrf_token = args.csrf_token or os.environ.get("GARMIN_CSRF_TOKEN")
 
-    if api_key and not args.cookie:
+    if oauth1_b64 and not args.cookie:
+        try:
+            client = GarminClient(
+                oauth1_token=decode_oauth1_token(oauth1_b64),
+                save_refreshed_tokens=False,
+            )
+        except (requests.RequestException, ValueError) as e:
+            print(
+                f"Error: GARMIN_OAUTH1_B64 login failed: {e}\n"
+                "The token may be wrong or expired. Log in again with garmin_auth.py and "
+                "update the variable, or unset it to use another auth method.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+    elif api_key and not args.cookie:
         try:
             access_token = exchange_api_key(api_key)
         except requests.HTTPError as e:
@@ -1186,9 +1295,10 @@ def main() -> None:
             print(
                 "Error: No credentials found. Either:\n"
                 "  1. Run: python garmin_auth.py  (log in with email/password)\n"
-                "  2. Set the GARMIN_API_KEY env var (personal API key)\n"
-                "  3. Set GARMIN_COOKIE + GARMIN_CSRF_TOKEN env vars\n"
-                "  4. Use --cookie + --csrf-token flags",
+                "  2. Set the GARMIN_OAUTH1_B64 env var (base64 of oauth1_token.json)\n"
+                "  3. Set the GARMIN_API_KEY env var (personal API key)\n"
+                "  4. Set GARMIN_COOKIE + GARMIN_CSRF_TOKEN env vars\n"
+                "  5. Use --cookie + --csrf-token flags",
                 file=sys.stderr,
             )
             sys.exit(1)
