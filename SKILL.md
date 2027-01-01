@@ -170,6 +170,35 @@ Do NOT use raw unsoothed elevation data — it will significantly overcount both
 
 ## Training analysis & memory
 
+**Sync the notes first.** The user can keep the memory files in a private GitHub repo, so that every machine has the same notes. Run this at the start of **every** request that uses this skill, before reading any memory file (not once per session: a session can stay open for days), and again right after changing memory files:
+
+```bash
+python3 ${CLAUDE_SKILL_DIR}/scripts/profile_sync.py sync
+```
+
+It prints JSON. Act on `state`:
+
+| `state` | What to do |
+|---|---|
+| `ok` | Continue. If there are `conflicts`, follow `message`: combine both versions without losing facts, delete the file in `conflicts/`, sync again, and tell the user what you combined |
+| `not_configured` | Continue with the local notes. Once per session, after answering, tell the user they can set up a private GitHub repo to share their notes between machines, or skip it. If they skip, run `off`, so that they are not asked again |
+| `off` | Continue with the local notes and don't mention it |
+| `offline` | Continue with the local notes. Tell the user in one line that they may be out of date or are not uploaded yet |
+| `public` | **Put this warning at the very top of your answer:** the repo with their health and training notes is not private, syncing has stopped, and how to fix it (see `message`) |
+| `blocked` | Nothing was uploaded. Tell the user the file, line and kind of each finding, never the value itself. Fix it with them, then sync again |
+| `error` | Continue with the local notes and tell the user what went wrong |
+
+Other commands, only when the user asks: `setup <owner/name or URL>` (first setup, or switch to another repo), `off`, `status`. Never create a repo, change its visibility, use `--allow-deletes`, force-push, or commit to the notes repo by hand unless the user asks. Never work around a `public` or `blocked` result.
+
+**What must never go into memory files**, with or without syncing:
+- Passwords, tokens, cookies, API keys, or any content of `~/.garmin_tokens/`
+- GPS coordinates, home or work address, usual start points, or when the user is away from home
+- Email addresses, phone numbers, account or profile IDs, date of birth
+- Medical details beyond what training needs: "sore calf: no hill sprints this week" is fine; diagnoses, medication, clinic names and appointments are not
+- Names or data of other people
+
+The script catches only some of these, so check what you write. If the user asks to save such a detail, say why it is a risk and offer a less specific wording. If you find one in an existing note, tell the user.
+
 Memory files are stored at `~/.claude/memory/garmin/`. This directory contains:
 - `MEMORY.md` — index of all memory files (user profile, analysis patterns, technical notes)
 - `running-profile.md` — detailed race history, upcoming races, training patterns, recovery benchmarks
@@ -184,6 +213,7 @@ After any training analysis or advice conversation, **automatically save key fin
 
 General rules:
 - Updates happen automatically — do not wait to be asked
+- After changing memory files, run the sync again (see above)
 - Always include dates so information doesn't go stale
 - Preserve existing content — append or revise, don't overwrite unrelated sections
 - If new analysis contradicts earlier memory, update the old entry rather than creating duplicates
