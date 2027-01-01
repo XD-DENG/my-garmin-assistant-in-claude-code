@@ -2,4 +2,5 @@ requests
 brotli
 requests-oauthlib
 fitdecode
+matplotlib
 tzdata

@@ -116,8 +116,29 @@ Show me my last 5 activities
 - **Metrics**: hill score, endurance score
 - **Calendar**: monthly view, note content
 - **Gear**: list all gear, filter by type/status
+- **Share images**: generate a fancy 9:16 social-media card for an activity (GPS route + key stats), with selectable accent palettes
 
 See [references/cli-reference.md](references/cli-reference.md) for the full command reference.
+
+## Share images
+
+Turn an activity into a 1080×1920 share card — the GPS route as a glowing gradient line over a dark map (Strava-style), a big headline distance, and a stat grid (pace, time, avg HR, cadence, calories, elevation):
+
+```
+Make a share image for my run yesterday
+```
+
+Or run it directly:
+
+```bash
+cd ~/.claude/skills/my-garmin-assistant/scripts
+python generate_share_image.py --activity-id <ID> --palette sunset --output-dir /tmp
+
+# Preview the design with no Garmin account needed:
+python generate_share_image.py --demo --output-dir /tmp
+```
+
+Palettes: `sunset` (default), `cool`, `strava`, `mono`. The route sits on a dark map basemap by default (needs internet); add `--no-map` for an offline stylized background, or `--units imperial` for miles.
 
 ## API Reference
 

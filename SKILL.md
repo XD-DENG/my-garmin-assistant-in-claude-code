@@ -151,6 +151,32 @@ with fitdecode.FitReader('/tmp/<activityId>_ACTIVITY.fit') as fit:
                 pass
 ```
 
+## Social media share image (9:16)
+
+Generate a fancy 1080×1920 share card for an activity — the GPS route as a glowing, gradient-colored line over a **dark map basemap** (Strava-style), a big headline distance, and a grid of key stats (pace, moving time, avg HR, cadence, calories, elevation gain). Use this when the user asks to "make a share image", "create a story", "post my run", etc.
+
+```bash
+# Render from an activity ID (fetches stats + downloads the FIT track automatically)
+python ${CLAUDE_SKILL_DIR}/scripts/generate_share_image.py --activity-id <ID> --output-dir /tmp
+
+# Choose an accent palette and units
+python ${CLAUDE_SKILL_DIR}/scripts/generate_share_image.py --activity-id <ID> \
+  --palette cool --units imperial --output-dir /tmp
+```
+
+- **`--palette`** (offer these to the user when generating): `sunset` (magenta→orange→gold, default), `cool` (cyan→violet), `strava` (bold orange), `mono` (white). The accent drives the route gradient, glow, and highlight color.
+- **`--map` / `--no-map`**: the route sits on a dark map basemap by default (downloads Carto/OSM tiles — needs internet at render time). Use `--no-map` for a fully offline stylized dark-gradient background. If tiles can't be fetched, the script automatically falls back to the stylized background.
+- **`--units`**: `metric` (km, min/km — default) or `imperial` (mi, min/mi).
+- **`--output-dir`**: where to write the PNG (default: current dir). File is named `<ID>_share_<palette>.png`.
+- **`--fit PATH`**: use an already-downloaded FIT file instead of downloading again.
+- **`--title TEXT`**: override the activity name shown on the card.
+- **`--demo`**: render with synthetic data to preview the design (no Garmin auth needed).
+
+Notes:
+- The script reuses the same auth as `garmin_cli.py` (OAuth tokens / cookie / env vars) and pulls stats from the activity-detail `summaryDTO`. The full GPS track comes from the FIT file (only start/end coords are in the JSON), so the script downloads + parses the FIT automatically.
+- Indoor / no-GPS activities still render — the route area shows "NO GPS TRACK" and the stats fill the rest.
+- After rendering, **show the user the image path** and, if helpful, read it back to confirm it looks right. The user picks the palette at generation time — if they haven't said, default to `sunset` or briefly offer the four options.
+
 ## GPX elevation gain/loss calculation
 
 Raw point-to-point elevation summing from GPX data over-counts by ~20-25% due to GPS elevation noise. **Always apply distance-based moving average smoothing before summing.**

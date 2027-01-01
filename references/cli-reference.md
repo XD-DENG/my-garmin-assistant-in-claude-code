@@ -269,6 +269,31 @@ python ${CLAUDE_SKILL_DIR}/scripts/garmin_cli.py gear list --gear-type SHOES --s
 python ${CLAUDE_SKILL_DIR}/scripts/garmin_cli.py --output file.json activities search --limit 5 --start 0
 ```
 
+## Share image generator (`generate_share_image.py`)
+
+A separate script (not part of `garmin_cli.py`) that renders a 9:16 (1080×1920) social-media share card for an activity: the GPS route as a glowing gradient line on a stylized dark background, a headline distance, and a stat grid (pace, moving time, avg HR, cadence, calories, elevation gain). It reuses the same auth as the CLI and pulls stats from the activity-detail `summaryDTO`; the full GPS track is read from the activity's FIT file (downloaded automatically).
+
+```bash
+python ${CLAUDE_SKILL_DIR}/scripts/generate_share_image.py --activity-id <ID> --output-dir /tmp
+```
+
+| Flag | Description |
+|------|-------------|
+| `--activity-id INT` | Garmin activity ID (**required** unless `--demo`) |
+| `--palette TEXT` | Accent palette: `sunset` (default), `cool`, `strava`, `mono` |
+| `--map` / `--no-map` | Dark map basemap behind the route (default: `--map`, downloads Carto/OSM tiles). `--no-map` = offline stylized gradient. Auto-falls back to stylized if tiles fail. |
+| `--units TEXT` | `metric` (default, km / min·km⁻¹) or `imperial` (mi / min·mi⁻¹) |
+| `--output-dir PATH` | Directory for the PNG (default: current dir). File: `<ID>_share_<palette>.png` |
+| `--fit PATH` | Use an already-downloaded FIT file instead of downloading |
+| `--title TEXT` | Override the activity name shown on the card |
+| `--cookie` / `--csrf-token` | Cookie-auth overrides (same as the CLI) |
+| `--demo` | Render with synthetic data to preview the design (no auth needed) |
+
+Notes:
+- The map basemap (default) downloads dark Web-Mercator tiles from Carto (`basemaps.cartocdn.com/dark_all`) and needs internet at render time; the route is re-projected into Web Mercator so it aligns with the tiles. Map attribution (© OpenStreetMap © CARTO) is drawn on the card. Use `--no-map` to render fully offline.
+- Indoor / no-GPS activities still render — the route area shows "NO GPS TRACK" and the stats fill the rest.
+- Requires `matplotlib` + `requests` (both in `requirements.txt`; Pillow ships with matplotlib for tile stitching); fonts fall back to matplotlib's bundled DejaVu Sans if no nicer system font is found.
+
 ## Gotchas
 
 ### `--start 0` is required for `activities search`
