@@ -54,6 +54,32 @@ export GARMIN_OAUTH1_B64="$(base64 < ~/.garmin_tokens/oauth1_token.json | tr -d 
 
 If you prefer manual cookie auth, see the [CLI reference](references/cli-reference.md#cookie-shell-escaping-cookie-auth-only).
 
+### Share your profile between machines (optional)
+
+The skill keeps notes about your training (race history, plans, heart rate zones) as Markdown files in `~/.claude/memory/garmin/`. To have the same notes on every machine, keep them in a **private** GitHub repo:
+
+1. Create an empty private repo on GitHub, for example `garmin-profile`. Don't use this skill's repo or a fork of it.
+2. Make sure `git` on this machine can read and write it, for example with an SSH key or `gh auth setup-git`.
+3. Run this on each machine, or ask Claude to do it:
+
+```bash
+python3 ~/.claude/skills/my-garmin-assistant/scripts/profile_sync.py setup <owner>/garmin-profile
+```
+
+To skip this, run the same script with `off`; Claude then won't ask about it again. To use a different repo, run `setup` again with the new one: the notes and their git history go to the new repo, and the old repo is left as it is.
+
+For cloud or headless use, set `GARMIN_PROFILE_REPO=<owner>/<name>` (or `off`) instead. It overrides the saved setting.
+
+How it works:
+
+- Claude pulls the notes before each use and pushes them after changing them. It never force-pushes.
+- Before every pull and push, the script checks that the repo is private. If it isn't, syncing stops and Claude warns you. This check only happens when you use the skill.
+- Only `.md` files are committed, never your Garmin login. Nothing is uploaded if the notes seem to contain passwords, tokens, email addresses or GPS coordinates. This check can't catch everything, so look through your notes before the first setup.
+- If two machines changed the same lines, the version from GitHub stays in the note, the local version is saved in `conflicts/`, and Claude combines them.
+- The notes are not encrypted: GitHub stores them, and everyone with access to the repo can read them, including deleted text in the history.
+
+The setting is saved per machine in `~/.config/my-garmin-assistant/config.json`. macOS and Linux only.
+
 ## Usage
 
 Once installed, you can:
@@ -77,8 +103,9 @@ Show me my last 5 activities
 | Directory | Contents |
 |-----------|----------|
 | `SKILL.md` | Skill definition — instructions Claude follows when accessing Garmin data |
-| `scripts/` | Python CLI (`garmin_cli.py`) and OAuth auth script (`garmin_auth.py`) |
+| `scripts/` | Python CLI (`garmin_cli.py`), OAuth auth script (`garmin_auth.py`) and profile sync (`profile_sync.py`) |
 | `references/` | CLI command reference, Garmin API specs (loaded on-demand by Claude) |
+| `tests/` | Tests for the profile sync: `python3 -m unittest discover -s tests` |
 
 ## Available data
 
